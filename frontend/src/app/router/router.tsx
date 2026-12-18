@@ -1,3 +1,6 @@
+import { FanvueVault } from "../../features/fanvue-vault/FanvueVault";
+import { MassPpvLibrary } from "../../features/mass-ppv/MassPpvLibrary";
+import { MassPpvStudio } from "../../features/mass-ppv/MassPpvStudio";
 import { Navigate, createBrowserRouter } from "react-router-dom";
 
 import { PlaceholderPage } from "../../features/placeholder/PlaceholderPage";
@@ -79,6 +82,10 @@ export const router = createBrowserRouter([
             item.path !== "/creator/social-creative-direction" &&
             item.path !== "/creator/lifestyle" &&
             item.path !== "/creator/world-model" &&
+            item.path !== "/studio/mass-ppv" &&
+            item.path !== "/library/mass-ppv" &&
+            item.path !== "/library/free-engagement" &&
+            item.path !== "/library/fanvue-vault" &&
             item.path !== "/library/generations" &&
             item.path !== "/inventory/available" &&
             item.path !== "/library/photoshoots" &&
@@ -244,6 +251,22 @@ export const router = createBrowserRouter([
       {
         path: "/library/bundles",
         element: <BundleLibraryPage />,
+      },
+      {
+        path: "/studio/mass-ppv",
+        element: <MassPpvStudio />,
+      },
+      {
+        path: "/library/mass-ppv",
+        element: <MassPpvLibrary key="paid" />,
+      },
+      {
+        path: "/library/free-engagement",
+        element: <MassPpvLibrary key="free" free />,
+      },
+      {
+        path: "/library/fanvue-vault",
+        element: <FanvueVault />,
       },
       {
         path: "/library/generations",

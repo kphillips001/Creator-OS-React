@@ -77,6 +77,12 @@ export const navigationGroups: NavigationGroup[] = [
         icon: RotateCw,
         description: "Create new variations from captured generation recipes.",
       },
+      {
+        label: "Broadcast Studio",
+        path: "/studio/mass-ppv",
+        icon: RadioTower,
+        description: "Send and track paid and free Fanvue broadcasts.",
+      },
     ],
   },
   {
@@ -87,6 +93,24 @@ export const navigationGroups: NavigationGroup[] = [
         path: "/library/generations",
         icon: Image,
         description: "Review and organize generated creative outputs.",
+      },
+      {
+        label: "Mass PPV Library",
+        path: "/library/mass-ppv",
+        icon: RadioTower,
+        description: "Manage media reserved for paid broadcasts.",
+      },
+      {
+        label: "Free Engagement Library",
+        path: "/library/free-engagement",
+        icon: MessagesSquare,
+        description: "Media for free Fanvue messages.",
+      },
+      {
+        label: "Fanvue Vault",
+        path: "/library/fanvue-vault",
+        icon: Image,
+        description: "Browse and organize live Fanvue media.",
       },
       {
         label: "Photoshoot Gallery",

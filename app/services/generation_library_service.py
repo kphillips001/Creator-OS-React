@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+from io import BytesIO
+from PIL import Image
 import json
 import logging
 import re
@@ -15,7 +17,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from app.models.creative_director import PromptPlan
-from app.models.generation_engine import GenerationJob, GenerationMediaType, GenerationStatus, GenerationType, utc_now
+from app.models.generation_engine import GenerationJob, GenerationMediaType, GenerationStatus, GenerationType, new_generation_id, utc_now
 from app.models.generation_library import (
     GENERATION_LIBRARY_PAGE_SIZE,
     GeneratedImageRecord,
@@ -36,6 +38,7 @@ class GenerationLibraryService:
     """Owns generated-image review state before Creator OS asset import."""
 
     DEFAULT_STORAGE_DIR = Path("data") / "generation_library"
+    _posting_stage_lock = threading.RLock()
     _version_restore_lock = threading.RLock()
     _performance_logger = logging.getLogger("creator-os-performance")
 
@@ -385,21 +388,155 @@ class GenerationLibraryService:
         records = staged + [record for record in records if not record.is_staged]
         return GenerationLibraryResult(records=tuple(records), filters=filters, total=len(records))
 
-    def set_posting_stage(self, image_id: str, *, staged: bool) -> GeneratedImageRecord:
-        """Idempotently update lightweight posting-stage metadata."""
-        record = self.get(str(image_id))
-        if record.status != "active":
-            raise ValueError("Only active Generation Library images can be staged for posting.")
-        if record.is_staged == bool(staged):
-            return record
-        updated = replace(
-            record,
-            is_staged=bool(staged),
-            staged_at=utc_now() if staged else None,
-            updated_at=utc_now(),
+    def upload_to_posting_library(
+        self, content: bytes, *, creator_profile_id: int, library: str,
+    ) -> GeneratedImageRecord:
+        if library not in {"x", "fanvue", "ppv"}:
+            raise ValueError("Unknown publishing library.")
+        extensions = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp"}
+        try:
+            with Image.open(BytesIO(content), formats=list(extensions)) as image:
+                extension = extensions[image.format]
+                image.load()
+        except (OSError, Image.DecompressionBombError, SyntaxError) as error:
+            raise ValueError("Choose a valid JPEG, PNG, or WebP image.") from error
+
+        image_id = f"uploaded_image_{uuid4().hex}"
+        filename = hashlib.sha256(image_id.encode()).hexdigest() + extension
+        target = (self.storage_dir.parent / f"{library}_library" / filename).resolve()
+        original = (self.storage_dir / "uploads" / filename).resolve()
+        now = utc_now()
+        metadata = {"output_reference": str(target), f"{library}_library_original_path": str(original)}
+        if library == "fanvue":
+            metadata["fanvue_library_entered_at"] = now
+        record = GeneratedImageRecord(
+            image_id=image_id, generation_job_id=image_id, generation_request_id=image_id,
+            generation_result_id=image_id, output_reference=str(target),
+            creator_profile_id=creator_profile_id, provider_id="upload",
+            prompt_plan_id=image_id, prompt_text="", creative_mode="single_image",
+            reference_asset_id=None, created_at=now, updated_at=now,
+            is_staged=library == "x", staged_at=now if library == "x" else None,
+            generation_metadata=metadata,
         )
-        self._upsert_records((updated,))
-        return updated
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_suffix(".tmp")
+        try:
+            temporary.write_bytes(content)
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
+        try:
+            self._upsert_records((record,))
+        except Exception:
+            # A projection failure can occur after the canonical record is saved.
+            try:
+                return self.get(image_id)
+            except KeyError:
+                target.unlink(missing_ok=True)
+            raise
+        return record
+
+    def set_posting_stage(
+        self, image_id: str, *, staged: bool, library: str = "x",
+        source_library: str | None = None, mass_target: Path | None = None,
+    ) -> GeneratedImageRecord:
+        """Move a local image between Generation Library and a publishing library."""
+        mass = library == "mass_ppv" and mass_target is not None
+        if not mass and library not in {"x", "fanvue", "ppv"}:
+            raise ValueError("Unknown publishing library.")
+        if source_library is not None and (
+            not staged or {source_library, library} != {"x", "fanvue"}
+        ):
+            raise ValueError("Direct moves are supported between X Library and Fanvue Library.")
+        is_x = library == "x"
+        original_key = f"{library}_library_original_path"
+        with self._posting_stage_lock:
+            record = self.get(str(image_id))
+            if record.status != ("staged_mass_ppv" if mass and not staged else "active"):
+                raise ValueError("Only active images can move between libraries.")
+            metadata = dict(record.generation_metadata)
+            staged_elsewhere = (
+                (not is_x and record.is_staged)
+                or (library != "fanvue" and metadata.get("fanvue_library_original_path"))
+                or (library != "ppv" and metadata.get("ppv_library_original_path"))
+            )
+            original = metadata.get(original_key)
+            currently_staged = record.is_staged if is_x else bool(original)
+            transfer_origin = None
+            if source_library is not None:
+                source_key = f"{source_library}_library_original_path"
+                in_source = record.is_staged if source_library == "x" else bool(metadata.get(source_key))
+                if not in_source and currently_staged and not staged_elsewhere:
+                    return record
+                if not in_source or currently_staged or metadata.get("ppv_library_original_path"):
+                    raise ValueError("The image is no longer in the source library.")
+                transfer_origin = metadata.pop(source_key, None)
+            elif staged and staged_elsewhere:
+                raise ValueError("Move the image back to Generation Library first.")
+            if (staged and currently_staged and original) or (not staged and not currently_staged):
+                return record
+
+            source = Path(record.output_reference).expanduser().resolve()
+            target = source
+            if staged:
+                if not source.is_file():
+                    raise ValueError("A local image file is required to move it to a publishing library.")
+                folder = self.storage_dir.parent / f"{library}_library"
+                filename = hashlib.sha256(record.image_id.encode()).hexdigest() + source.suffix
+                target = mass_target.resolve() if mass else (folder / filename).resolve()
+                if source_library is not None and transfer_origin is None:
+                    source_folder = (self.storage_dir.parent / f"{source_library}_library").resolve()
+                    transfer_origin = (
+                        str(self.storage_dir.resolve() / filename)
+                        if source.is_relative_to(source_folder)
+                        else str(source)
+                    )
+                metadata[original_key] = transfer_origin or str(source)
+            elif original:
+                target = Path(original)
+                metadata.pop(original_key)
+
+            if source != target:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.exists():
+                    raise ValueError("The destination file already exists.")
+                # Keep the current file readable until the updated record is committed.
+                temporary = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+                try:
+                    shutil.copy2(source, temporary)
+                    temporary.replace(target)
+                finally:
+                    temporary.unlink(missing_ok=True)
+                metadata["output_reference"] = str(target)
+
+            updated_at = utc_now()
+            if library == "fanvue" and staged:
+                metadata["fanvue_library_entered_at"] = updated_at
+            elif library == "fanvue" or source_library == "fanvue":
+                metadata.pop("fanvue_library_entered_at", None)
+
+            updated = replace(
+                record,
+                status="staged_mass_ppv" if mass and staged else "active",
+                output_reference=str(target) if source != target else record.output_reference,
+                generation_metadata=metadata,
+                is_staged=staged if is_x else (False if source_library == "x" else record.is_staged),
+                staged_at=(updated_at if staged else None) if is_x else (None if source_library == "x" else record.staged_at),
+                updated_at=updated_at,
+            )
+            try:
+                self._upsert_records((updated,))
+            except Exception:
+                # The canonical write can succeed even if updating the read projection fails.
+                if source != target and self.get(record.image_id).output_reference != str(target):
+                    target.unlink(missing_ok=True)
+                raise
+            if source != target:
+                try:
+                    source.unlink()
+                except OSError:
+                    logging.getLogger(__name__).warning("Could not remove previous image file %s", source, exc_info=True)
+            return updated
 
     def resolve_publishable_image_reference(self, image_id: str) -> str | None:
         """Return a currently publishable image reference for an active library item."""

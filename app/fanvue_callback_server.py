@@ -25,6 +25,8 @@ from app.api.x_thread_cta_queue import router as x_thread_cta_queue_router
 from app.api.edit_studio import router as edit_studio_router
 from app.api.generation_library import router as generation_library_router
 from app.api.posted_content import router as posted_content_router
+from app.api.fanvue_vault import router as fanvue_vault_router
+from app.api.mass_ppv_studio import router as mass_ppv_studio_router
 from app.api.photoshoot import router as photoshoot_router
 from app.api.reference_library import router as reference_library_router
 from app.api.asset_library import router as asset_library_router
@@ -189,6 +191,8 @@ app.include_router(edit_studio_router)
 app.include_router(generation_library_router)
 app.include_router(bundle_studio_router)
 app.include_router(posted_content_router)
+app.include_router(fanvue_vault_router)
+app.include_router(mass_ppv_studio_router)
 app.include_router(photoshoot_router)
 app.include_router(reference_library_router)
 app.include_router(asset_library_router)

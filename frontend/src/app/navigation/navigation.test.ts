@@ -17,9 +17,13 @@ describe("Business navigation", () => {
       ["Video Studio", "/studio/video"],
       ["Edit Studio", "/content/edit"],
       ["Regeneration Studio", "/studio/regeneration"],
+      ["Broadcast Studio", "/studio/mass-ppv"],
     ]);
     expect(libraries?.items.map((item) => [item.label, item.path])).toEqual([
       ["Generation Library", "/library/generations"],
+      ["Mass PPV Library", "/library/mass-ppv"],
+      ["Free Engagement Library", "/library/free-engagement"],
+      ["Fanvue Vault", "/library/fanvue-vault"],
       ["Photoshoot Gallery", "/library/photoshoots"],
       ["Video Gallery", "/gallery/videos"],
       ["Reference Library", "/library/references"],

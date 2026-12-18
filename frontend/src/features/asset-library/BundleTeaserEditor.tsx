@@ -27,8 +27,10 @@ function maskHasPaint(canvas: HTMLCanvasElement): boolean {
 
 export type SelectiveBlurSavePayload = { sourceAssetId: number; maskData: string; maskWidth: number; maskHeight: number; blurStrength: number };
 
-export function BundleTeaserEditor({ deliverableId, state, sourceAssetId, onClose, onSaved, saveRequest }: {
-  deliverableId: string; state: BundleTeaserReadiness; sourceAssetId: number;
+export function BundleTeaserEditor({ deliverableId, state, sourceAssetId, onClose, onSaved, saveRequest, broadcast = false }: {
+  deliverableId: string; broadcast?: boolean;
+  state: Pick<BundleTeaserReadiness,"sourceAssetId"|"blurStrength"|"maskUrl"|"teaserStyle"|"candidates">;
+  sourceAssetId: number;
   onClose: () => void; onSaved: (value: BundleTeaserReadiness) => void;
   saveRequest?: (payload: SelectiveBlurSavePayload) => Promise<BundleTeaserReadiness | void>;
 }) {
@@ -110,7 +112,20 @@ export function BundleTeaserEditor({ deliverableId, state, sourceAssetId, onClos
       blurredContext.drawImage(canonical, 0, 0, preview.width, preview.height);
     } else {
       blurredContext.filter = `blur(${blurStrength}px)`;
-      blurredContext.drawImage(image, 0, 0, preview.width, preview.height);
+      if (broadcast) {
+        // Extend edge pixels so the unblurred layer cannot show through at the edges.
+        const w = preview.width, h = preview.height, pad = 3 * blurStrength;
+        const padded = canvas(w + pad*2, h + pad*2);
+        const ctx = padded.getContext("2d")!;
+        ctx.drawImage(preview, pad, pad);
+        ctx.drawImage(preview, 0, 0, w, 1, pad, 0, w, pad);
+        ctx.drawImage(preview, 0, h-1, w, 1, pad, pad+h, w, pad);
+        ctx.drawImage(padded, pad, 0, 1, padded.height, 0, 0, pad, padded.height);
+        ctx.drawImage(padded, pad+w-1, 0, 1, padded.height, pad+w, 0, pad, padded.height);
+        blurredContext.drawImage(padded, -pad, -pad);
+      } else {
+        blurredContext.drawImage(image, 0, 0, preview.width, preview.height);
+      }
       blurredContext.filter = "none";
     }
     const masked = canvas(preview.width, preview.height);
@@ -137,7 +152,7 @@ export function BundleTeaserEditor({ deliverableId, state, sourceAssetId, onClos
         context.drawImage(mask, 0, 0, maskCanvas.width, maskCanvas.height);
         renderPreview();
       };
-      mask.src = `${state.maskUrl}?v=${Date.now()}`;
+      mask.src = state.maskUrl.startsWith("data:") ? state.maskUrl : `${state.maskUrl}?v=${Date.now()}`;
     } else renderPreview();
   };
   useEffect(() => initialize(), [sourceAssetId]);
@@ -275,8 +290,8 @@ export function BundleTeaserEditor({ deliverableId, state, sourceAssetId, onClos
     context.fillStyle = "#fff";
     context.fillRect(0, 0, maskCanvas.width, maskCanvas.height);
     setBlurStrength(CANONICAL_FULL_BLUR_STRENGTH);
-    setStrongBlurActive(true);
-    setFullBlurPreviewUrl(
+    setStrongBlurActive(!broadcast);
+    if (!broadcast) setFullBlurPreviewUrl(
       `/api/v1/assets/photoshoots/${encodeURIComponent(deliverableId)}/bundle-teaser/full-blur-preview?sourceAssetId=${sourceAssetId}`,
     );
     renderPreview();
@@ -308,10 +323,10 @@ export function BundleTeaserEditor({ deliverableId, state, sourceAssetId, onClos
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to save teaser."); }
     finally { setSaving(false); }
   };
-  return <div className="sale-preparation-dialog bundle-teaser-editor" role="dialog" aria-modal="true" aria-labelledby="teaser-editor-title"><div>
+  return <div className="sale-preparation-dialog bundle-teaser-editor" data-broadcast={broadcast || undefined} role="dialog" aria-modal="true" aria-labelledby="teaser-editor-title"><div>
     <header><div><small>Promotional Teaser</small><h2 id="teaser-editor-title">Selective Blur Editor</h2></div></header>
     {error && <p role="alert" className="sale-preparation-error">{error}</p>}
-    <div className="bundle-teaser-editor__stage"><img ref={imageRef} src={candidate.imageUrl.replace("/thumbnail", "/preview")} onLoad={initialize} alt={`Shot ${candidate.shotOrder} working preview`} />{fullBlurPreviewUrl && <img ref={fullBlurImageRef} src={fullBlurPreviewUrl} onLoad={renderPreview} alt="" hidden />}<canvas ref={previewRef} className="bundle-teaser-editor__preview" aria-label="Live selective blur preview" /><canvas ref={canvasRef} className="bundle-teaser-editor__mask-input" aria-label="Selective blur mask" onPointerDown={startDrawing} onPointerMove={continueDrawing} onPointerUp={finishDrawing} onPointerCancel={cancelDrawing} />{tool === "ellipse" && <svg className="bundle-teaser-editor__ellipse-selection" aria-label="Ellipse selection" viewBox={`0 0 ${maskSize.width} ${maskSize.height}`} width={maskSize.width} height={maskSize.height} preserveAspectRatio="none">{ellipses.map((ellipse) => <g key={ellipse.id} data-ellipse-id={ellipse.id} className={ellipse.id === activeEllipseId ? "is-active" : ""}><ellipse cx={ellipse.x + ellipse.width / 2} cy={ellipse.y + ellipse.height / 2} rx={ellipse.width / 2} ry={ellipse.height / 2} />{ellipse.id === activeEllipseId && Object.entries(handles(ellipse)).map(([name, value]) => <rect aria-label={`Resize ${name}`} key={name} x={value.x - 5} y={value.y - 5} width="10" height="10" />)}</g>)}</svg>}</div>
+    <div className="bundle-teaser-editor__stage"><img ref={imageRef} src={broadcast ? candidate.imageUrl : candidate.imageUrl.replace("/thumbnail", "/preview")} onError={()=>setError("Unable to load the source image.")} onLoad={initialize} alt={`Shot ${candidate.shotOrder} working preview`} />{fullBlurPreviewUrl && <img ref={fullBlurImageRef} src={fullBlurPreviewUrl} onLoad={renderPreview} alt="" hidden />}<canvas ref={previewRef} className="bundle-teaser-editor__preview" aria-label="Live selective blur preview" /><canvas ref={canvasRef} className="bundle-teaser-editor__mask-input" aria-label="Selective blur mask" onPointerDown={startDrawing} onPointerMove={continueDrawing} onPointerUp={finishDrawing} onPointerCancel={cancelDrawing} />{tool === "ellipse" && <svg className="bundle-teaser-editor__ellipse-selection" aria-label="Ellipse selection" viewBox={`0 0 ${maskSize.width} ${maskSize.height}`} width={maskSize.width} height={maskSize.height} preserveAspectRatio="none">{ellipses.map((ellipse) => <g key={ellipse.id} data-ellipse-id={ellipse.id} className={ellipse.id === activeEllipseId ? "is-active" : ""}><ellipse cx={ellipse.x + ellipse.width / 2} cy={ellipse.y + ellipse.height / 2} rx={ellipse.width / 2} ry={ellipse.height / 2} />{ellipse.id === activeEllipseId && Object.entries(handles(ellipse)).map(([name, value]) => <rect aria-label={`Resize ${name}`} key={name} x={value.x - 5} y={value.y - 5} width="10" height="10" />)}</g>)}</svg>}</div>
     <div className="bundle-teaser-editor__controls">
       <div className="bundle-teaser-editor__tools" aria-label="Mask tools" role="toolbar">
         <button aria-pressed="false" onClick={fullBlur} type="button">Full Blur</button>
@@ -323,7 +338,7 @@ export function BundleTeaserEditor({ deliverableId, state, sourceAssetId, onClos
       <label>Blur Strength <input aria-label="Blur Strength" type="range" min="1" max="80" value={blurStrength} onChange={(event) => setBlurStrength(Number(event.target.value))} /></label>
       {tool === "erase" && <small>Using Eraser commits current ellipses to the shared mask.</small>}
     </div>
-    <footer><button onClick={reset} type="button">Reset</button><button onClick={onClose} type="button">Cancel</button><button disabled={saving} onClick={() => void save()} type="button">{saving ? "Saving..." : "Save Teaser"}</button></footer>
+    <footer><button onClick={reset} type="button">Reset</button><button disabled={saving} onClick={onClose} type="button">Cancel</button><button disabled={saving} onClick={() => void save()} type="button">{saving ? "Saving..." : broadcast ? "Apply Teaser" : "Save Teaser"}</button></footer>
   </div></div>;
 }
 
