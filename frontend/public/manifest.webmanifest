@@ -1,7 +1,7 @@
 {
-  "name": "Creator_OS",
-  "short_name": "Creator_OS",
-  "description": "Creative Operating System",
+  "name": "Ava OS",
+  "short_name": "Ava OS",
+  "description": "Ava Blackthorne’s workspace",
   "id": "/",
   "start_url": "/",
   "scope": "/",

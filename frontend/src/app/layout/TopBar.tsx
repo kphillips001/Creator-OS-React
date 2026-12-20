@@ -70,14 +70,14 @@ export function TopBar({ onMenuToggle }: TopBarProps) {
         </button>
         <div>
           <span>{environment.appName}</span>
-          <strong>{currentItem?.label ?? "Creator_OS"}</strong>
+          <strong>{currentItem?.label ?? environment.appName}</strong>
         </div>
       </div>
 
       <div className="topbar__actions">
         <button className="topbar__search" type="button">
           <Search size={16} aria-hidden="true" />
-          <span>Search Creator_OS</span>
+          <span>Search {environment.appName}</span>
           <kbd>
             <Command size={11} aria-hidden="true" /> K
           </kbd>

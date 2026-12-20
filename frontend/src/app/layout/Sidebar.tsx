@@ -63,8 +63,8 @@ export function Sidebar({
           <BrandIcon size={20} strokeWidth={1.8} />
         </span>
         <div className="sidebar__brand-copy">
-          <strong>Creator_OS</strong>
-          <span>Creative operating system</span>
+          <strong>Ava OS</strong>
+          <span>Ava Blackthorne’s workspace</span>
         </div>
       </div>
 
